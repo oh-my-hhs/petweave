@@ -372,7 +372,7 @@ PetWeave 的长期生命力来自**大家一起创作角色包**。三种参与�
 
 1. **做宠物（最简单）**：按 [docs/PACKAGES.md](docs/PACKAGES.md) 从零创建——目录 + `pet.toml` + 素材即可，零代码精灵宠物或 Lua 脚本宠物，`--preview` 无需 Wayland 即可调试，`petweave package` 一键打包发布。
 2. **投稿**：把做好的 `.petweave` 发布到 GitHub Releases，并按 [CONTRIBUTING.md](CONTRIBUTING.md) 提交到社区列表，让更多人用上你的宠物。
-3. **写框架**：M3 交互升级（拖拽/物理/多宠物/托盘）、M4 深度集成（GPU/Live2D）都等着你，见 [docs/ROADMAP.md](docs/ROADMAP.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
+3. **写框架**：M3 交互与 M3.5 G0–G4 已落地，优先完善示例包、GUI 包管理与分发验收；GPU/Live2D 先做技术验证，输入、外部进程及消息接口按需求独立推进。分阶段任务见 [docs/ROADMAP.md](docs/ROADMAP.md)，贡献约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 > 社区列表（`docs/ECOSYSTEM.md`）正在建设中——你的第一个角色包，就是它的第一条记录。 🐾
 

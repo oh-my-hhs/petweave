@@ -184,8 +184,11 @@ pub enum Event {
 
 ### 4.4 `RenderBackend` — 未来 GPU 后端的插入点
 
-当前宿主直接走 CPU/SHM 路径（见 §6.1）；`RenderBackend` 抽象已就位，M4 的
-`wgpu + linux-dmabuf` 将在同一 trait 后实现，宠物代码无需改动。
+当前宿主直接走 CPU/SHM 路径（见 §6.1）；`RenderBackend` 仅声明
+`present(&Frame)`，实际呈现由 `PetSurface::present(&mut WaylandState, &Frame)` 完成，
+尚未通过该 trait 切换后端。`Pet::render`、运行时缓存及预览目前均使用 CPU `Frame`。
+M4.2 先验证 GPU 呈现并定义输出/资源生命周期；M4.3 再实施，不能假设仅增加一个 trait
+实现就能支持 GPU 宠物。路径与边界见 [LIVE2D.md](LIVE2D.md)。
 
 ### 4.5 `Config` 与 `Manifest` — 两种不同的 TOML
 
@@ -619,8 +622,9 @@ MSRV 分开声明（1.80 / 1.95，D8）。
    - 若使用内置 `pet.*` 配置，在 `PetConfig` 增加子结构。
 3. **新增事件类型**：在 `petweave-core::events::Event` 加变体 → 在 `platform/` 产出 →
    `app.rs` 的 channel 处理器转发 → 各宠物 `on_event` 按需匹配。
-4. **换渲染后端**：实现 `RenderBackend`（M4 计划 `wgpu + linux-dmabuf`），宠物无感。
-5. **外部进程宠物**：M4 计划的 Unix socket JSON-RPC 协议 + seccomp/landlock 沙箱。
+4. **GPU 渲染**：M4.2 验证呈现与接口，M4.3 实施；需覆盖运行时、预览、截图及点击区域。
+5. **外部进程宠物**：M4.5 按需设计，先明确行为/画面传输边界，再定义协议与隔离。
+   现有 G1 控制通道不等于外部宠物运行协议。
 
 ---
 
@@ -632,8 +636,8 @@ MSRV 分开声明（1.80 / 1.95，D8）。
 | M1 BongoCat 移植 | ✅ | 爪击/热插拔/全屏隐藏/多显示器/睡眠/热重载/系统感知/doctor/单例 |
 | M2 SDK / 角色包 | ✅ | `.petweave`、声明式精灵、Lua 沙箱、CLI、示例包、SVG 渲染 |
 | M3 交互升级 | ✅ 完成 | 指针/拖拽/物理/点击穿透/托盘/多宠物共存（G0）已完成；设置面板见 M3.5 |
-| M3.5 图形设置界面 | 🔶 进行中 | G0 多宠物配置 ✅、G1 控制通道 ✅、G2 设置面板 MVP ✅、G3 布局画布/预览 ✅；G4 诊断/分发待做 |
-| M4 深度集成 | ⬜ 未开始 | GPU 后端、Live2D、外部进程协议、打包分发 |
+| M3.5 图形设置界面 | 🔶 进行中 | G0 多宠物配置 ✅、G1 控制通道 ✅、G2 设置面板 MVP ✅、G3 布局画布/预览 ✅、G4 诊断/分发模板 ✅；G5 按需，发行验收见 M4.1 |
+| M4 分阶段扩展 | ⬜ 未开始 | M4.0/M4.1 优先收尾与分发；M4.2/M4.3 验证并实现 GPU/Live2D；M4.4–M4.6 按需独立启动，见 [路线图](ROADMAP.md) |
 
 已知边界：
 
@@ -645,7 +649,7 @@ MSRV 分开声明（1.80 / 1.95，D8）。
 - Lua 脚本变更需重启（不做进程内重新执行）；脚本 state 无持久化。
 - 全屏隐藏依赖合成器实现 `foreign-toplevel-management`（niri 未实现，优雅降级）。
 - CPU/SHM 渲染，暂无 GPU 路径与 Live2D。
-- 设置面板已实现布局画布/缩略图预览（G3），静止帧复用纹理；只带 `glow` 后端，`wgpu` 回退（N04）与诊断页（G4）待做。
+- 设置面板已实现布局画布/缩略图预览（G3），静止帧复用纹理；只带 `glow` 后端，`wgpu` 回退（N04）待做，诊断页（G4）已完成。
 - 托盘依赖 `StatusNotifierWatcher`（无守护时保持等待，不报错）。
 
 ---

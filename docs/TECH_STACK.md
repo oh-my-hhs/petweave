@@ -11,7 +11,7 @@
 |---|---|---|
 | 语言 | **Rust**（edition 2021+，stable） | 内存安全 + 全链路成熟生态（Wayland/Lua/GPU），规避 Shijima-Qt 式的重型 GUI hack |
 | 窗口/定位 | **wlr-layer-shell**，每个宠物一个 surface | 唯一被主流合成器普遍支持的可锚定、可穿透 overlay 方案 |
-| 渲染 | 抽象 `RenderBackend`；MVP 用 **wl_shm + CPU 合成**（预缩放帧缓存），v2 加 **wgpu + linux-dmabuf** | 精灵/矢量宠物不需要 GPU；Live2D 和特效才需要 GPU |
+| 渲染 | 抽象 `RenderBackend`；MVP 用 **wl_shm + CPU 合成**（预缩放帧缓存），M4.2 验证 GPU 呈现，M4.3 按结论实施 | 精灵/矢量宠物不需要 GPU；Live2D 和特效才需要 GPU |
 | 输入 | **evdev**（`/dev/input/event*`）+ 合成器 IPC 增强 | Wayland 没有全局键盘监听协议，evdev 是唯一通用路径 |
 | 权限 | **udev `uaccess` 规则** + 输入组兜底 + 权限体检工具 | 免 sudo 配置、可自动化、随登录会话生效 |
 | 宠物脚本 | **Lua（mlua）** + 声明式配置（无代码宠物）；原生插件走 Rust cdylib | 艺术家可零代码做宠物，进阶行为用 Lua |
@@ -114,17 +114,18 @@ Innovation.md 的差异化定位是：**从"更好的桌宠"进化为"让任何�
 
 ### 4.2 渲染
 
-**抽象 `RenderBackend` trait**（`begin_frame / draw_sprite / draw_svg / draw_mesh / present`），两条实现：
+**当前实现**：`RenderBackend` 仅声明 `present(&Frame)`，宿主直接通过
+`PetSurface::present` 呈现；尚无可切换的 GPU 后端。
 
-- **Backend A：wl_shm + CPU 合成（MVP）**
-  - 每宠物一个小 surface（如 512×512 以内，双缓冲 = 每缓冲 ~1MB，多宠物总内存可控）。
-  - 资产预解码：精灵表 PNG → 预缩放 BGRA 帧缓存；SVG → resvg 预栅格化（等价 nanosvg 方案）。
-  - 损伤区域（damage）提交；未变化帧不提交（wayland-bongocat 已证明收益巨大）。
-  - 成本：wayland-bongocat 单帧 ~15KB memcpy / <1ms —— 结论：精灵类宠物完全够用，且合成器无关、无 GPU 依赖。
-- **Backend B：wgpu + linux-dmabuf（v2，按需）**
-  - 需要 GPU 的场景：Live2D 骨骼变形网格（Cubism Core 有 Rust 绑定 `live2d-rs`/`cubism-core`）、粒子/模糊特效、未来 3D。
-  - wgpu 的 Wayland surface 支持已成熟；与 layer-shell 组合需自建 `wl_surface`→wgpu surface 桥接（社区已有先例）。
-  - 策略：**默认 CPU，检测到 Live2D/特效资产时自动切 GPU**，单宠物独立选择后端。
+- **CPU/SHM（已实现）**：每宠物独立 surface，资产预解码并缓存 CPU RGBA 帧，
+  SVG 经 resvg 栅格化；呈现时转换为 BGRA。未变化时避免重绘，保持静止休眠。
+- **GPU（M4.2 验证、M4.3 按需实施）**：面向 Live2D 等明确需求，先验证已有 layer surface
+  的透明呈现，再选择原生 surface 接入或手工 dmabuf 管理。接口、资源生命周期与
+  预览/截图/点击区域尚需设计，不能只靠第二个 `RenderBackend` 实现完成。
+- **兼容策略**：精灵默认保留 CPU 路径，GPU 能力按需启用；持续动画和静止状态分别测量。
+  无 GPU 时保留精灵可用，Live2D 的降级能力需实际验证。
+
+完整边界见 [LIVE2D.md](LIVE2D.md)，不预先承诺具体绑定、依赖缓存或任意模型兼容。
 
 **为什么不用 WebView/GTK/Qt 渲染**：资源占用（18MB 目标）直接出局；Shijima-Qt 前车之鉴。
 
@@ -245,7 +246,7 @@ my-pet.petweave (ZIP)
 ```
 evdev → 输入线程 → 事件总线(eventfd唤醒) → 各 PetRuntime.on_key()
 /proc + compositor IPC → 系统感知 tick → on_system()/on_active_window()
-PetRuntime 状态机 → 帧索引 → RenderBackend.draw() → wl_surface.commit()
+PetRuntime 状态机 → CPU Frame → PetSurface::present() → wl_surface.commit()
 ```
 
 ---
@@ -273,7 +274,8 @@ PetRuntime 状态机 → 帧索引 → RenderBackend.draw() → wl_surface.commi
 | **M1 BongoCat 移植** | SVG 帧渲染、evdev 按键→左右爪动画、热重载、全屏隐藏、多显示器 | 在 niri/Hyprland 上复现 wayland-bongocat 体验，RSS ≤ 25MB |
 | **M2 SDK/角色包** | `.petweave` 格式、声明式宠物（Oneko 精灵表导入）、Lua VM + 事件 API、包管理器 CLI | 第三方无代码/脚本宠物可安装运行 |
 | **M3 交互升级** | 拖拽 + 轻物理、多宠物（进程内）、托盘/设置面板（egui） | 可拖拽有重力、双宠物共存 |
-| **M4 深度** | wgpu 后端 + Live2D（BongoCat 模型社区）、外部宠物进程协议、系统感知/AI 预留接口落地 | 导入 Live2D 模型、宠物对 CPU/焦点反应 |
+| **M3.5 GUI** | G0–G4 已落地，独立设置进程、画布预览、诊断及分发模板；G5 按需 | 多宠物管理与布局；发行包验收另见 M4.1 |
+| **M4 分阶段扩展** | M4.0/M4.1 收尾与分发；M4.2 → M4.3 为 GPU/Live2D 验证及实施；M4.4 输入、M4.5 外部进程、M4.6 消息按需启动 | 各阶段独立验收，详见 [ROADMAP.md](ROADMAP.md)；已有系统感知不再作为 M4 新功能 |
 
 ---
 
@@ -285,7 +287,7 @@ PetRuntime 状态机 → 帧索引 → RenderBackend.draw() → wl_surface.commi
 | GNOME 生态缺失 | 诚实标注"受限模式"，把精力集中在 wlroots/niri/KDE |
 | evdev 权限成为用户门槛 | uaccess 规则一键安装 + `doctor` + 发行版打包时预置规则 |
 | Lua 沙箱逃逸 | 白名单函数表 + 资源上限 + 定期审计；原生插件需显式信任 |
-| Live2D 依赖闭源 Cubism Core | 资产级依赖（运行时才需要），框架核心不绑定；文档说明许可证 |
+| Live2D 依赖闭源 Cubism Core | 资产级依赖（运行时才需要），框架核心不绑定；实施前分别核验 Core/SDK、框架及模型的许可与分发方式 |
 | 内存目标被 GPU/WebView 拖垮 | 渲染后端按需启用；CPU 后端为默认路径 |
 
 ---

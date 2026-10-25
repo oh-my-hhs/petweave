@@ -32,7 +32,7 @@
 
 - ❌ 不做"宠物商店"的联网下载（签名与商店在 M2 遗留项，另行规划）。
 - ❌ 不把 egui 链进 `petweave` 主二进制（不做 `feature = "gui"` 的进程内面板）。
-- ❌ 不做 Live2D 模型参数调音台（M4 Live2D 落地后另开文档）。
+- ❌ 不做 Live2D 模型参数调音台（M4.3 Live2D 落地后另开文档）。
 - ❌ v1 不做远程控制（HTTP / 跨机器）；控制通道仅本机 `XDG_RUNTIME_DIR`。
 - ❌ 不承诺在 GNOME/Mutter 上可用（宿主本身是受限模式，GUI 继承该限制）。
 
@@ -570,9 +570,9 @@ click_through = false
 M2.5 的角色包选项由清单 schema 驱动。设置面板已按 `string/int/float/bool/enum/keycode/keycode-list`
 生成控件；`PetInstance.options` 与现有固定参数表单并存。
 
-- [ ] 包管理 GUI（F42：拖入 `.petweave` 安装、卸载）
+- [ ] 包管理 GUI（F42：拖入 `.petweave` 安装、卸载；与 [ROADMAP.md](ROADMAP.md) M4.1 为同一任务，同步验收）
 - [ ] 多语言（F43）
-- [ ] 预设/主题：多套布局一键切换（依赖 §13 待定问题 Q4）
+- [ ] 预设/主题：多套布局一键切换（依赖 §13 待定问题 Q4；与 M4.4 按需行为/布局扩展协调）
 - [ ] 无障碍与键盘导航、IME 体验改进
 - [ ] 若 egui 中文输入被判定不可接受 → 本地 Web 面板替代方案评估（决策可逆，见 D1）
 
@@ -679,7 +679,7 @@ crates/petweave-settings/
 | G1 控制通道 | ✅ | JSON Lines socket（0700/0600）、§6.3 全部 op（`RenderPet` 除外）、`PetsChanged`/`PetMoved`/`Status`、`petweave control` 客户端、9 项协议测试 + niri 实测 | 宿主仍零 GUI 依赖；GUI 可以直接开始接 G2 |
 | G2 面板 MVP | ✅ | eframe 窗口/CJK 字体、store（保注释/原子写/迁移/外部修改检测）、非阻塞 client、列表 + 参数 + 关于页、`petweave settings`、21 项库测试 + 4 项集成测试（含 kittest）、niri 启动验证 | 渲染仅 glow；布局画布/预览留 G3 |
 | G3 布局/预览 | ✅ | `canvas.rs` 纯几何、布局页画布 + 拖拽 + 吸附线 + 预设 + 双向表单、列表缩略图 + 参数页动画预览、显示器几何变化重排、13 项集成 + 10 项几何单测；已在 niri 实机验收 | 面板窗口在 Xvfb（X11 后端）驱动，宠物在真实 Wayland；真实「拔显示器」与 IME 未覆盖 |
-| G4 诊断/分发 | ✅ | 诊断页、托盘设置入口、PKGBUILD/Nix 模板、README 同步 | 已完成；发行版实机打包验收留给各维护者 |
+| G4 诊断/分发 | ✅ | 诊断页、托盘设置入口、PKGBUILD/Nix 模板、README 同步 | 模板已交付；发行版实机打包验收、udev 安装与 NixOS 模块纳入 M4.1 |
 | G5 打磨 | ⏸ | — | 视反馈启动 |
 
 **G3 资源基线**（本机，release，`panic=abort` + LTO + strip，2026-10-22 构建）：

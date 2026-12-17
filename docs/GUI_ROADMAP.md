@@ -680,7 +680,7 @@ crates/petweave-settings/
 | G2 面板 MVP | ✅ | eframe 窗口/CJK 字体、store（保注释/原子写/迁移/外部修改检测）、非阻塞 client、列表 + 参数 + 关于页、`petweave settings`、21 项库测试 + 4 项集成测试（含 kittest）、niri 启动验证 | 渲染仅 glow；布局画布/预览留 G3 |
 | G3 布局/预览 | ✅ | `canvas.rs` 纯几何、布局页画布 + 拖拽 + 吸附线 + 预设 + 双向表单、列表缩略图 + 参数页动画预览、显示器几何变化重排、13 项集成 + 10 项几何单测；已在 niri 实机验收 | 面板窗口在 Xvfb（X11 后端）驱动，宠物在真实 Wayland；真实「拔显示器」与 IME 未覆盖 |
 | G4 诊断/分发 | ✅ | 诊断页、托盘设置入口、PKGBUILD/Nix 模板、README 同步 | 模板已交付；发行版实机打包验收、udev 安装与 NixOS 模块纳入 M4.1 |
-| G5 打磨 | ⏸ | — | 视反馈启动 |
+| G5 打磨 | ⏸ | — | 视反馈启动；F42 包管理已随 M4.1 排期 |
 
 **G3 资源基线**（本机，release，`panic=abort` + LTO + strip，2026-10-22 构建）：
 

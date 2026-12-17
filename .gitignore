@@ -5,3 +5,9 @@
 *.log
 /.obsidian
 .scratch*
+
+# 包体美术多为非公开资源：仅 blinky、bongo-sprite、lua-demo 纳入版本管理
+/packages/*
+!/packages/blinky/
+!/packages/bongo-sprite/
+!/packages/lua-demo/

@@ -71,7 +71,9 @@ pub struct LuaPet {
     lua: Lua,
     env: Table,
     config_values: Table,
-    config_defaults: BTreeMap<String, JsonValue>,
+    /// Package option schema, retained so reload applies the same validation
+    /// and default merging as the initial load.
+    manifest: Manifest,
     sprite: Arc<Mutex<SpritePet>>,
     sys: Arc<Mutex<SystemSnapshot>>,
     speech: Arc<Mutex<Option<Speech>>>,
@@ -89,6 +91,11 @@ pub struct LuaPet {
     /// still moves/sizes the image in `on_tick`): keep ticking at
     /// [`SCRIPT_TICK`]. It sleeps again once a tick runs and nothing moved.
     script_animating: bool,
+    /// Physical keys currently down, as seen by `on_event`. Auto-repeat
+    /// press events do not duplicate an entry. While any key is held a
+    /// script-owned pet keeps ticking even if nothing moves, so `on_tick`
+    /// timers (e.g. hold detection) are not cut short by the idle sleep.
+    held_keys: Vec<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -104,7 +111,8 @@ impl LuaPet {
     }
 
     pub fn new_with_options(manifest: &Manifest, dir: &Path, overrides: &BTreeMap<String, JsonValue>) -> Result<Self, String> {
-        let sprite = Arc::new(Mutex::new(SpritePet::new_with_options(manifest, dir, overrides)?));
+        let options = manifest.resolve_options(overrides).map_err(|e| e.to_string())?;
+        let sprite = Arc::new(Mutex::new(SpritePet::new_with_options(manifest, dir, &options)?));
         let default_size = sprite.lock().map(|s| s.surface_size()).unwrap_or((1, 1));
 
         // Restricted stdlibs: no io/os/package/debug.
@@ -124,8 +132,6 @@ impl LuaPet {
 
         let sys = Arc::new(Mutex::new(SystemSnapshot::default()));
         let speech = Arc::new(Mutex::new(None));
-        let config_defaults = option_defaults(manifest);
-        let options = resolved_options(manifest, overrides);
         let config_values = setup_api(&lua, &env, &sprite, &sys, &speech, &options)?;
 
         let script_path = dir.join(&manifest.pet.script);
@@ -164,7 +170,7 @@ impl LuaPet {
             lua,
             env,
             config_values,
-            config_defaults,
+            manifest: manifest.clone(),
             sprite,
             sys,
             speech,
@@ -172,6 +178,7 @@ impl LuaPet {
             own_pixels,
             default_size,
             script_animating: false,
+            held_keys: Vec::new(),
         })
     }
 
@@ -209,6 +216,13 @@ impl Pet for LuaPet {
         // package hops on the key), so a side-effect change counts too.
         let scripted = match event {
             Event::Input(ev) => {
+                if ev.pressed {
+                    if !self.held_keys.contains(&ev.code) {
+                        self.held_keys.push(ev.code);
+                    }
+                } else {
+                    self.held_keys.retain(|code| *code != ev.code);
+                }
                 // The script owns what is drawn in this mode: its handler may
                 // have changed the pose even without touching `pet.play`
                 // (e.g. a pose applied from `on_tick`), so always repaint.
@@ -292,20 +306,19 @@ impl Pet for LuaPet {
         // so `pet.size` / `pet.offset` / `pet.play` it issues are already in
         // effect when the frame is rendered in this pass (no one-frame lag).
         if self.own_pixels {
-            changed |= self.dispatch("on_tick", args());
+            let moved = self.dispatch("on_tick", args());
+            changed |= moved;
+            if self.script_animating {
+                // A tick that moved nothing means the hop landed, so the
+                // loop may go back to sleep — but not while a key is held:
+                // `on_tick` timers (hold detection) must keep running.
+                self.script_animating = moved || !self.held_keys.is_empty();
+            }
         }
         changed |= self.sprite.lock().unwrap().tick(dt);
         if !self.own_pixels {
             self.dispatch("on_tick", args());
             changed = true;
-        } else {
-            // `on_tick` already ran above; a tick that moved nothing means
-            // the hop landed, so the loop may go back to sleep.
-            let moved = self.dispatch("on_tick", args());
-            changed |= moved;
-            if self.script_animating {
-                self.script_animating = moved;
-            }
         }
         // Bubble expiry needs a redraw exactly once.
         let visible = {
@@ -362,15 +375,13 @@ impl Pet for LuaPet {
     }
 
     fn reload(&mut self, cfg: &petweave_core::config::PetConfig) -> Result<(), String> {
-        for (key, value) in &self.config_defaults {
-            self.config_values
-                .set(key.as_str(), json_to_lua(&self.lua, value)?)
-                .map_err(|e| e.to_string())?;
-        }
-        for (key, value) in &cfg.options {
-            if !self.config_defaults.contains_key(key) {
-                continue;
-            }
+        // Validate against the package schema first; a rejected reload must
+        // leave the running config untouched (no partial writes, no event).
+        let options = self
+            .manifest
+            .resolve_options(&cfg.options)
+            .map_err(|e| e.to_string())?;
+        for (key, value) in &options {
             self.config_values
                 .set(key.as_str(), json_to_lua(&self.lua, value)?)
                 .map_err(|e| e.to_string())?;
@@ -643,24 +654,6 @@ fn setup_api(
         .map_err(|e| e.to_string())?;
     env.set("sys", sys_tab).map_err(|e| e.to_string())?;
     Ok(config)
-}
-
-fn resolved_options(manifest: &Manifest, overrides: &BTreeMap<String, JsonValue>) -> BTreeMap<String, JsonValue> {
-    let mut out = option_defaults(manifest);
-    for (key, value) in overrides {
-        if out.contains_key(key) {
-            out.insert(key.clone(), value.clone());
-        }
-    }
-    out
-}
-
-fn option_defaults(manifest: &Manifest) -> BTreeMap<String, JsonValue> {
-    manifest
-        .options
-        .iter()
-        .filter_map(|option| serde_json::to_value(&option.default).ok().map(|value| (option.key.clone(), value)))
-        .collect()
 }
 
 fn json_to_lua(lua: &Lua, value: &JsonValue) -> Result<Value, String> {
@@ -946,6 +939,275 @@ mod tests {
         pet.reload(&cfg).expect("reload config");
         let value: i64 = pet.config_values.get("hold_ms").expect("default value");
         assert_eq!(value, 350);
+    }
+
+    #[test]
+    fn config_defaults_apply_when_options_are_omitted() {
+        let script = r#"
+            function init()
+                seen_hold = config.number("hold_ms")
+                seen_mode = config.get("mode")
+                seen_count = #config.keys()
+            end
+        "#;
+        let (dir, mut manifest) = make_package(script);
+        manifest.options.push(petweave_core::manifest::ManifestOption {
+            key: "hold_ms".into(), label: "Hold".into(), kind: "int".into(),
+            default: serde_json::json!(350), min: Some(serde_json::json!(0)),
+            max: Some(serde_json::json!(5000)), enum_values: Vec::new(), description: None,
+        });
+        manifest.options.push(petweave_core::manifest::ManifestOption {
+            key: "mode".into(), label: "Mode".into(), kind: "enum".into(),
+            default: serde_json::json!("a"), min: None, max: None,
+            enum_values: vec!["a".into(), "b".into()], description: None,
+        });
+        let pet = LuaPet::new_with_options(&manifest, dir.path(), &BTreeMap::new())
+            .expect("legacy config without options");
+        assert_eq!(pet.env.get::<i64>("seen_hold").unwrap(), 350);
+        assert_eq!(pet.env.get::<String>("seen_mode").unwrap(), "a");
+        assert_eq!(pet.env.get::<i64>("seen_count").unwrap(), 2);
+    }
+
+    #[test]
+    fn config_reload_rejects_invalid_values_and_keeps_previous_config() {
+        let script = r#"
+            changes = 0
+            function on_config_changed() changes = changes + 1 end
+        "#;
+        let (dir, mut manifest) = make_package(script);
+        manifest.options.push(petweave_core::manifest::ManifestOption {
+            key: "hold_ms".into(), label: "Hold".into(), kind: "int".into(),
+            default: serde_json::json!(350), min: Some(serde_json::json!(0)),
+            max: Some(serde_json::json!(5000)), enum_values: Vec::new(), description: None,
+        });
+        manifest.options.push(petweave_core::manifest::ManifestOption {
+            key: "mode".into(), label: "Mode".into(), kind: "enum".into(),
+            default: serde_json::json!("a"), min: None, max: None,
+            enum_values: vec!["a".into(), "b".into()], description: None,
+        });
+        let initial = BTreeMap::from([
+            ("hold_ms".into(), serde_json::json!(500)),
+            ("mode".into(), serde_json::json!("b")),
+        ]);
+        let mut pet = LuaPet::new_with_options(&manifest, dir.path(), &initial)
+            .expect("valid initial options");
+        let invalid = [
+            ("unknown", serde_json::json!(true)),
+            ("hold_ms", serde_json::json!("fast")),
+            ("hold_ms", serde_json::json!(-1)),
+            ("hold_ms", serde_json::json!(5001)),
+            ("mode", serde_json::json!("other")),
+        ];
+        for (key, value) in invalid {
+            let cfg = petweave_core::config::PetConfig {
+                options: BTreeMap::from([(key.into(), value)]),
+                ..petweave_core::config::PetConfig::default()
+            };
+            let err = pet.reload(&cfg).expect_err("invalid reload must fail");
+            assert!(err.contains("options."), "{err}");
+            let hold: i64 = pet.config_values.get("hold_ms").unwrap();
+            let mode: String = pet.config_values.get("mode").unwrap();
+            assert_eq!((hold, mode.as_str()), (500, "b"), "failed reload is atomic");
+            assert_eq!(pet.env.get::<i64>("changes").unwrap(), 0, "handler not called");
+        }
+    }
+
+    #[test]
+    fn new_with_options_rejects_invalid_overrides() {
+        let (dir, mut manifest) = make_package("function init() end");
+        manifest.options.push(petweave_core::manifest::ManifestOption {
+            key: "hold_ms".into(), label: "Hold".into(), kind: "int".into(),
+            default: serde_json::json!(350), min: Some(serde_json::json!(0)),
+            max: Some(serde_json::json!(5000)), enum_values: Vec::new(), description: None,
+        });
+        for (key, value) in [
+            ("unknown", serde_json::json!(1)),
+            ("hold_ms", serde_json::json!("bad")),
+            ("hold_ms", serde_json::json!(-1)),
+        ] {
+            let options = BTreeMap::from([(key.into(), value)]);
+            let err = LuaPet::new_with_options(&manifest, dir.path(), &options)
+                .err()
+                .expect("invalid initial options must fail");
+            assert!(err.contains("options."), "{err}");
+        }
+    }
+
+    #[test]
+    fn own_pixels_script_ticks_once_per_host_tick() {
+        let script = r#"
+            OWN_PIXELS = true
+            ticks = 0
+            function init() end
+            function on_tick(dt) ticks = ticks + 1 end
+        "#;
+        let (dir, manifest) = make_package(script);
+        let mut pet = LuaPet::new(&manifest, dir.path()).expect("load");
+        pet.tick(0.016);
+        pet.tick(0.016);
+        assert_eq!(pet.env.get::<i64>("ticks").unwrap(), 2, "one on_tick per host tick");
+    }
+
+    #[test]
+    fn held_key_keeps_script_driven_pet_ticking_until_release() {
+        let script = r#"
+            OWN_KEYS = true
+            ticks = 0
+            function init() end
+            function on_key(code, pressed) end
+            function on_tick(dt) ticks = ticks + 1 end
+        "#;
+        let (dir, manifest) = make_package(script);
+        let mut pet = LuaPet::new(&manifest, dir.path()).expect("load");
+        assert!(pet.next_deadline().is_none(), "idle script lets the host sleep");
+        let key = |pressed: bool| {
+            Event::Input(InputEvent {
+                device: "t".into(),
+                code: 30,
+                pressed,
+            })
+        };
+        pet.on_event(&key(true));
+        assert!(pet.next_deadline().is_some(), "a press wakes the loop");
+        // The script moves nothing; with the key still down the loop must
+        // stay awake so hold timers in on_tick keep running.
+        pet.tick(0.016);
+        pet.tick(0.016);
+        assert!(pet.next_deadline().is_some(), "held key keeps the loop ticking");
+        // Auto-repeat press events must not stack duplicate held entries.
+        pet.on_event(&key(true));
+        pet.on_event(&key(false));
+        pet.tick(0.016);
+        assert!(pet.next_deadline().is_none(), "release lets the loop sleep again");
+    }
+
+    // --- krill-pet / puro-pet package behaviour (M2.5-5) ---------------------
+
+    /// Load the real `packages/krill-pet` package (puro-pet shares the same
+    /// script and options, so one package covers both).
+    fn load_krill(overrides: &BTreeMap<String, JsonValue>) -> LuaPet {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/krill-pet");
+        let manifest = Manifest::from_toml(&std::fs::read_to_string(dir.join("pet.toml")).expect("read krill pet.toml"))
+            .and_then(|m| {
+                m.validate()?;
+                Ok(m)
+            })
+            .expect("krill manifest");
+        LuaPet::new_with_options(&manifest, &dir, overrides).expect("load krill-pet")
+    }
+
+    fn krill_pose(pet: &LuaPet) -> String {
+        pet.sprite.lock().unwrap().current_id().to_string()
+    }
+
+    fn krill_key(pet: &mut LuaPet, code: u32, pressed: bool) {
+        pet.on_event(&Event::Input(InputEvent {
+            device: "t".into(),
+            code,
+            pressed,
+        }));
+    }
+
+    #[test]
+    fn krill_short_presses_alternate_and_release_restores_idle() {
+        let mut pet = load_krill(&BTreeMap::new());
+        assert_eq!(krill_pose(&pet), "basic");
+        krill_key(&mut pet, 30, true);
+        assert_eq!(krill_pose(&pet), "left");
+        // A short hold must not reach the pattern tiers.
+        pet.tick(0.1);
+        pet.tick(0.1);
+        assert_eq!(krill_pose(&pet), "left");
+        krill_key(&mut pet, 30, false);
+        assert_eq!(krill_pose(&pet), "basic");
+        krill_key(&mut pet, 44, true);
+        assert_eq!(krill_pose(&pet), "right");
+        krill_key(&mut pet, 44, false);
+        assert_eq!(krill_pose(&pet), "basic");
+    }
+
+    #[test]
+    fn krill_long_hold_cycles_tiers_once_then_returns_to_held_pose() {
+        let mut pet = load_krill(&BTreeMap::new());
+        krill_key(&mut pet, 30, true);
+        assert_eq!(krill_pose(&pet), "left");
+        // Defaults: hold 350ms, interval 400ms, cycle 1500ms.
+        pet.tick(0.4); // 400ms held → tier 0
+        assert_eq!(krill_pose(&pet), "pattern0");
+        pet.tick(0.4); // 800ms → 450ms into the cycle → tier 1
+        assert_eq!(krill_pose(&pet), "pattern1");
+        pet.tick(0.4); // 1200ms → 850ms in → tier 2
+        assert_eq!(krill_pose(&pet), "pattern2");
+        pet.tick(0.4); // 1600ms → 1250ms in → clamped to tier 2
+        assert_eq!(krill_pose(&pet), "pattern2");
+        pet.tick(0.4); // 2000ms → 1650ms in ≥ cycle → back to the held pose
+        assert_eq!(krill_pose(&pet), "left");
+        pet.tick(1.0);
+        assert_eq!(krill_pose(&pet), "left", "no second cycle while still held");
+        krill_key(&mut pet, 30, false);
+        assert_eq!(krill_pose(&pet), "basic");
+        // A fresh hold re-arms the cycle.
+        krill_key(&mut pet, 30, true);
+        pet.tick(0.4);
+        assert_eq!(krill_pose(&pet), "pattern0");
+        krill_key(&mut pet, 30, false);
+    }
+
+    #[test]
+    fn krill_held_pattern_key_wins_over_auto_cycle() {
+        let mut pet = load_krill(&BTreeMap::new());
+        krill_key(&mut pet, 30, true);
+        pet.tick(0.4);
+        assert_eq!(krill_pose(&pet), "pattern0");
+        // A manually held pattern key overrides the auto tier.
+        krill_key(&mut pet, 3, true); // main-row "2" → pattern1
+        assert_eq!(krill_pose(&pet), "pattern1");
+        pet.tick(0.4);
+        assert_eq!(krill_pose(&pet), "pattern1", "manual key keeps priority");
+        krill_key(&mut pet, 3, false);
+        assert_eq!(krill_pose(&pet), "pattern1", "auto cycle resumes at the current tier");
+        pet.tick(0.4); // 1200ms held → 850ms in → tier 2
+        assert_eq!(krill_pose(&pet), "pattern2");
+        krill_key(&mut pet, 30, false);
+        assert_eq!(krill_pose(&pet), "basic");
+    }
+
+    #[test]
+    fn krill_cycle_can_be_disabled_and_timing_reloads_live() {
+        // cycle_ms = 0 keeps the legacy behaviour: hold forever, no tiers.
+        let options = BTreeMap::from([("pattern.cycle_ms".to_string(), serde_json::json!(0))]);
+        let mut pet = load_krill(&options);
+        krill_key(&mut pet, 30, true);
+        for _ in 0..10 {
+            pet.tick(0.5);
+        }
+        assert_eq!(krill_pose(&pet), "left", "cycle_ms = 0 disables auto tiers");
+        // Hot reload: lower the hold threshold, it applies without restart.
+        let cfg = petweave_core::config::PetConfig {
+            options: BTreeMap::from([
+                ("hold_ms".to_string(), serde_json::json!(100)),
+                ("pattern.interval_ms".to_string(), serde_json::json!(100)),
+                ("pattern.cycle_ms".to_string(), serde_json::json!(250)),
+            ]),
+            ..petweave_core::config::PetConfig::default()
+        };
+        pet.reload(&cfg).expect("reload timing options");
+        // The current hold already spent its cycle; a fresh hold uses the
+        // new timing (and the press alternates the pose to "right").
+        assert_eq!(krill_pose(&pet), "left");
+        krill_key(&mut pet, 30, false);
+        krill_key(&mut pet, 30, true);
+        assert_eq!(krill_pose(&pet), "right");
+        pet.tick(0.06); // 60ms < 100ms threshold → still the held pose
+        assert_eq!(krill_pose(&pet), "right");
+        pet.tick(0.06); // 120ms held → 20ms into the cycle → tier 0
+        assert_eq!(krill_pose(&pet), "pattern0");
+        pet.tick(0.1); // 220ms held → 120ms in → tier 1
+        assert_eq!(krill_pose(&pet), "pattern1");
+        pet.tick(0.15); // 370ms held → 270ms in ≥ 250ms cycle → held pose
+        assert_eq!(krill_pose(&pet), "right");
+        krill_key(&mut pet, 30, false);
+        assert_eq!(krill_pose(&pet), "basic");
     }
 
     fn load_err(manifest: &Manifest, dir: &Path) -> String {

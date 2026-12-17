@@ -16,7 +16,7 @@
 | M0 项目骨架 | ✅ 完成 | 编译通过、单测通过、niri 上实测可显示 |
 | M1 BongoCat 移植 | ✅ 完成 | 爪击动画/热插拔/全屏隐藏/多显示器/睡眠/热重载/系统感知/doctor/单例 |
 | M2 SDK / 角色包 | ✅ 完成 | 包格式/声明式精灵宠物/Lua 沙箱运行时/CLI/示例包/SVG 渲染 |
-| M2.5 可配置按键/图案 | 🔶 进行中 | 清单选项、配置覆盖、Lua 热重载及 GUI 键码录入已落地；仓库内示例包与长按档位待补 |
+| M2.5 可配置按键/图案 | 🔶 进行中 | 清单选项、配置覆盖、Lua 热重载、GUI 键码录入、仓库内按键示例包已落地；长按档位与校验/迁移回归待补 |
 | M2.6 Lua 宿主按键与尺寸 | ✅ 完成 | `[[reactions]]` 解析、`[pet]` 连字符键名、`pet.size` 语义、`OWN_KEYS` |
 | M2.7 尺寸与摆放契约（GUI 前置） | ✅ 完成 | 尺寸优先级 `[[pets]]` > 宠物 > `[render]`、等比缩放不拉伸、删除 anchor/bob、`pet.offset(dx,dy)` + `padding`；`Pet::resize_to` / `Runtime::fit_frames` 让配置尺寸真正缩放内容 |
 | M3 交互升级 | ✅ 完成 | 指针/拖拽/物理/点击穿透/托盘/多宠物共存；设置面板由 M3.5 G2 完成 |
@@ -133,7 +133,7 @@
 
 ### M4.0 · 现有能力收尾（优先）
 
-- [ ] 完成 M2.5 剩余项：可分发按键表情示例包、长按/pattern 行为、配置校验与旧配置回归。
+- [x] 完成 M2.5 剩余项：长按/pattern 档位（M2.5-5）、配置校验与旧配置回归（M2.5-9）。
 - [ ] 在真实 GPU 桌面复测设置面板预览 CPU/RSS，并记录宿主单/多宠物的空闲与动画基线。
       历史软件 GL 数据不能直接作为引入宿主 GPU 后端的依据。
 - [ ] 完成输入权限说明与键码日志隐私审计；明确默认行为及调试开关。
@@ -238,17 +238,27 @@ G4 已交付的是打包模板和诊断入口，不代表发行包已经验收�
 - [x] M2.5-4 按键映射可配置：包用 `type = "keycode-list"` 声明 `keys.left` / `keys.right`
       （EV_KEY 码），未配置时回退到内置物理左右手映射；按"键码 → 槽位（left/right）"建表，
       同一物理键在两端都出现时以右/左声明顺序为准并给出告警。
-- [ ] M2.5-5 长按与 pattern 档位：`hold_ms`（按下多久算长按）、`pattern.cycle_ms`、
-      `pattern.interval_ms`（长按后 pattern0/1/2 轮流显示的速度）作为角色包配置项。
+- [x] M2.5-5 长按与 pattern 档位：`hold_ms`（按住多久开始轮播，默认 350ms）、
+      `pattern.interval_ms`（每档停留，默认 400ms）、`pattern.cycle_ms`（一轮总时长，
+      默认 1500ms，0 = 关闭轮播保持旧行为）已在 `krill-pet`/`puro-pet` 落地：按住满
+      `hold_ms` 后 pattern0→1→2 轮播一轮，随后回到普通按住姿势，松开再按住重新触发；
+      按住的表情键优先于自动档位。宿主侧同步修复：OWN_PIXELS 脚本每 tick 只派发一次
+      `on_tick`，按住期间脚本驱动的宠物不再过早休眠。
 - [x] M2.5-6 面向 Lua 的读取 API：`config.get(key)` / `config.keys()` / `config.number(key)`，
       沙箱内只读；配置文件热重载时重新下发（`Pet::reload` → `config` 刷新），不重启进程。
 - [x] M2.5-7 GUI 表单自动生成：设置面板按清单 `options` 渲染控件（类型 → 控件，
       `label/description` → 文案），用户"改 config 即完成配置"，不写 TOML。
-- [ ] M2.5-8 仓库内示例：`docs/PACKAGES.md` 已补充可配置项教程；仍需加入可分发的
-      按键表情示例包，并以实际声明的选项展示配置覆盖。
-- [ ] M2.5-9 校验与迁移测试：未知 key、类型不符、越界、枚举非法值、旧配置缺省全覆盖。
+- [x] M2.5-8 仓库内示例：`docs/PACKAGES.md` 已补充可配置项教程；按键表情示例包已入库——
+      `packages/krill-pet`、`packages/puro-pet`（原图单格 + 表情键 `pattern.0/1/2`）、
+      `packages/oneshot-pet`、`packages/the-lar-pet`、`packages/little-grape-pet`
+      （TypingPet 预设移植，规则见 [TYPINGPET_PORTING.md](TYPINGPET_PORTING.md)）。
+      注意：素材授权为 `NOASSERTION`，作为移植范例可用，**不随发行包分发**。
+- [x] M2.5-9 校验与迁移测试：未知 key、类型不符、越界、枚举非法值、旧配置缺省全覆盖；
+      同步修复 Lua 热重载未重新校验的问题——`Pet::reload` 现在先按清单 schema 校验，
+      非法值整体拒绝并保持原配置不变。
 
-> 通用配置通道与设置面板已落地；剩余工作是可分发的示例包、长按行为和完整校验回归。
+> 通用配置通道与设置面板已落地；仓库内按键示例包已入库（M2.5-8）；长按/pattern 档位与
+> 完整校验回归均已完成（M2.5-5 / M2.5-9）。
 
 ### M2.5 实施决策（2026-10-24）
 

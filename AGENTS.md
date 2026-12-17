@@ -194,6 +194,7 @@ The project's definition of done, from `CONTRIBUTING.md`:
 | GUI plan, config v2 spec, control protocol | `docs/GUI_ROADMAP.md` |
 | Why these dependencies, platform constraints | `docs/TECH_STACK.md` |
 | Writing a role package | `docs/PACKAGES.md` |
+| Porting a TypingPet preset (GIF, VK→EV_KEY, Lua template) | `docs/TYPINGPET_PORTING.md` |
 | Example config with every key documented | `petweave.toml.example` |
 | Contribution / ecosystem rules | `CONTRIBUTING.md` |
 

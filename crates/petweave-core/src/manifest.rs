@@ -748,6 +748,34 @@ mod tests {
         assert!(!Animation::default().loop_);
     }
 
+    fn test_option(key: &str, kind: &str, default: Value) -> ManifestOption {
+        ManifestOption {
+            key: key.into(),
+            label: key.into(),
+            kind: kind.into(),
+            default,
+            min: None,
+            max: None,
+            enum_values: Vec::new(),
+            description: None,
+        }
+    }
+
+    fn manifest_with_options(options: Vec<ManifestOption>) -> Manifest {
+        Manifest {
+            meta: Meta {
+                name: "options".into(),
+                ..Meta::default()
+            },
+            pet: PetDecl {
+                kind: "lua".into(),
+                ..PetDecl::default()
+            },
+            options,
+            ..Manifest::default()
+        }
+    }
+
     #[test]
     fn options_validate_and_merge_overrides() {
         let text = r#"
@@ -775,5 +803,138 @@ mod tests {
         overrides.insert("unknown".into(), serde_json::json!(true));
         let err = m.resolve_options(&overrides).expect_err("unknown option");
         assert!(err.to_string().contains("options.unknown"));
+    }
+
+    #[test]
+    fn options_without_overrides_resolve_every_default() {
+        let options = vec![
+            test_option("hold_ms", "int", serde_json::json!(350)),
+            test_option("ratio", "float", serde_json::json!(0.5)),
+            test_option("enabled", "bool", serde_json::json!(true)),
+            test_option("label", "string", serde_json::json!("default")),
+            test_option("pattern.0", "keycode-list", serde_json::json!([2, 3])),
+        ];
+        let manifest = manifest_with_options(options.clone());
+        manifest.validate().expect("valid option schema");
+        let resolved = manifest
+            .resolve_options(&BTreeMap::new())
+            .expect("empty overrides use defaults");
+        assert_eq!(resolved.len(), options.len());
+        for option in options {
+            assert_eq!(resolved[&option.key], option.default);
+        }
+    }
+
+    #[test]
+    fn options_reject_wrong_default_and_override_types() {
+        let cases = [
+            ("string", serde_json::json!("ok"), serde_json::json!(1)),
+            ("int", serde_json::json!(1), serde_json::json!("1")),
+            ("float", serde_json::json!(1.0), serde_json::json!(false)),
+            ("bool", serde_json::json!(true), serde_json::json!(0)),
+            ("keycode", serde_json::json!(30), serde_json::json!(1.5)),
+            ("keycode-list", serde_json::json!([30]), serde_json::json!([30, "x"])),
+        ];
+        for (kind, default, wrong) in cases {
+            let bad_default = manifest_with_options(vec![test_option("value", kind, wrong.clone())]);
+            let err = bad_default.validate().expect_err("wrong default type").to_string();
+            assert!(err.contains("options.value.default"), "{kind}: {err}");
+
+            let manifest = manifest_with_options(vec![test_option("value", kind, default)]);
+            manifest.validate().expect("valid default");
+            let err = manifest
+                .resolve_options(&BTreeMap::from([("value".into(), wrong)]))
+                .expect_err("wrong override type")
+                .to_string();
+            assert!(err.contains("options.value"), "{kind}: {err}");
+        }
+    }
+
+    #[test]
+    fn options_enforce_numeric_bounds_for_defaults_and_overrides() {
+        let bounded = |default| {
+            let mut option = test_option("hold_ms", "int", default);
+            option.min = Some(serde_json::json!(0));
+            option.max = Some(serde_json::json!(5000));
+            option
+        };
+        let manifest = manifest_with_options(vec![bounded(serde_json::json!(350))]);
+        manifest.validate().expect("valid bounded schema");
+        for (value, message) in [(-1, "below min"), (5001, "above max")] {
+            let err = manifest
+                .resolve_options(&BTreeMap::from([("hold_ms".into(), serde_json::json!(value))]))
+                .expect_err("out-of-range override")
+                .to_string();
+            assert!(err.contains(message), "{err}");
+        }
+        for value in [0, 5000] {
+            manifest
+                .resolve_options(&BTreeMap::from([("hold_ms".into(), serde_json::json!(value))]))
+                .expect("inclusive boundary");
+        }
+        for value in [-1, 5001] {
+            let manifest = manifest_with_options(vec![bounded(serde_json::json!(value))]);
+            assert!(manifest.validate().is_err(), "out-of-range default {value}");
+        }
+    }
+
+    #[test]
+    fn options_reject_invalid_enum_defaults_and_overrides() {
+        let enum_option = |default: &str| {
+            let mut option = test_option("mode", "enum", serde_json::json!(default));
+            option.enum_values = vec!["a".into(), "b".into()];
+            option
+        };
+        assert!(manifest_with_options(vec![enum_option("other")])
+            .validate()
+            .is_err());
+        let manifest = manifest_with_options(vec![enum_option("a")]);
+        manifest.validate().expect("valid enum default");
+        let err = manifest
+            .resolve_options(&BTreeMap::from([("mode".into(), serde_json::json!("other"))]))
+            .expect_err("unknown enum value")
+            .to_string();
+        assert!(err.contains("options.mode"), "{err}");
+        let resolved = manifest
+            .resolve_options(&BTreeMap::from([("mode".into(), serde_json::json!("b"))]))
+            .expect("declared enum value");
+        assert_eq!(resolved["mode"], serde_json::json!("b"));
+    }
+
+    #[test]
+    fn keycode_lists_reject_negative_fractional_and_oversized_entries() {
+        let manifest = manifest_with_options(vec![test_option(
+            "keys",
+            "keycode-list",
+            serde_json::json!([0, u32::MAX]),
+        )]);
+        manifest.validate().expect("valid keycode boundaries");
+        for bad in [serde_json::json!(-1), serde_json::json!(1.5), serde_json::json!(u32::MAX as u64 + 1)] {
+            let err = manifest
+                .resolve_options(&BTreeMap::from([("keys".into(), serde_json::json!([bad]))]))
+                .expect_err("invalid keycode")
+                .to_string();
+            assert!(err.contains("options.keys"), "{err}");
+        }
+        let bad_default = manifest_with_options(vec![test_option(
+            "keys",
+            "keycode-list",
+            serde_json::json!([-1]),
+        )]);
+        assert!(bad_default.validate().is_err());
+    }
+
+    #[test]
+    fn option_schema_rejects_empty_duplicate_and_unsupported_keys() {
+        for options in [
+            vec![test_option("", "string", serde_json::json!("x"))],
+            vec![
+                test_option("same", "string", serde_json::json!("a")),
+                test_option("same", "string", serde_json::json!("b")),
+            ],
+            vec![test_option("value", "object", serde_json::json!({}))],
+        ] {
+            assert!(manifest_with_options(options).validate().is_err());
+        }
     }
 }

@@ -1428,6 +1428,42 @@ mod tests {
     }
 
     #[test]
+    fn omitted_options_are_empty_for_legacy_and_modern_configs() {
+        let cases = [
+            "[pet]\nkind = \"lua\"\npackage = \"example\"\n",
+            "[[pets]]\nkind = \"lua\"\npackage = \"example\"\n",
+            "[[pets]]\nkind = \"lua\"\npackage = \"example\"\noptions = {}\n",
+        ];
+        for text in cases {
+            let cfg = Config::parse(text).expect("parse config without option overrides");
+            cfg.validate().expect("valid config");
+            let pets = cfg.resolve_pets();
+            assert_eq!(pets.len(), 1);
+            assert!(pets[0].instance.options.is_empty(), "{text}");
+            assert!(pets[0].instance.pet_config().options.is_empty(), "{text}");
+        }
+
+        let (migrated, changed) = Config::migrate_text(cases[0]).expect("migrate legacy config");
+        assert!(changed);
+        let cfg = Config::parse(&migrated).expect("parse migrated config");
+        assert!(cfg.resolve_pets()[0].instance.options.is_empty());
+    }
+
+    #[test]
+    fn migration_preserves_legacy_option_overrides() {
+        let text = "[pet]\nkind = \"lua\"\npackage = \"example\"\noptions = { hold_ms = 500, \"pattern.0\" = [2, 3] }\n";
+        let before = Config::parse(text).expect("parse legacy options");
+        let (migrated, changed) = Config::migrate_text(text).expect("migrate legacy options");
+        assert!(changed);
+        let after = Config::parse(&migrated).expect("parse migrated options");
+        assert_eq!(
+            before.resolve_pets()[0].instance.options,
+            after.resolve_pets()[0].instance.options
+        );
+        assert_eq!(after.resolve_pets()[0].instance.options["hold_ms"], serde_json::json!(500));
+    }
+
+    #[test]
     fn pets_win_over_legacy_pet_table() {
         let text = r#"
             [[pets]]

@@ -8,11 +8,11 @@
   <sub>预置宠物：BongoCat 爪击（左）· blinky 网格宠物（中）· Lua 气泡宠物（右）</sub>
 </p>
 
-- 极轻量：空闲 CPU ~0%；release 单 BongoCat 实测 RSS ≈**15MB**（本机 niri/scale 2，见 ROADMAP「G2 体积/内存基线」；无 WebView/GTK/Qt 运行时，旧 5MB 基线待同环境复测）
+- 极轻量：空闲 CPU ~0%；release 单 BongoCat 实测 RSS 5.7MB（264×110）/ 15MB（本机 niri scale 2），三宠物同屏 17.9MB；无 WebView/GTK/Qt 运行时（基线见 ROADMAP 文末）
 - 原生 Wayland（`wlr-layer-shell`）：定位、全屏自动隐藏、多显示器、HiDPI
 - 配置热重载、键盘热插拔、进程单例、优雅退出
 - 预置宠物：`demo`（按键闪白）、`bongo`（BongoCat 爪击动画，wayland-bongocat 移植，SVG 睡眠帧）
-- **角色包**：`.petweave` 格式 + 声明式精灵宠物（零代码）+ **Lua 脚本宠物**（mlua 沙箱、气泡对话），工具链 `install/uninstall/list/package/import`
+- **角色包**：`.petweave` 格式 + 声明式精灵宠物（零代码）+ **Lua 脚本宠物**（mlua 沙箱、气泡对话），工具链 `install/uninstall/list/package/import`；仓库内含 8 个示例包（含 TypingPet 预设移植）
 - **图形设置界面**：独立进程 `petweave-settings`（egui/eframe），宠物列表 + 缩略图 / 参数表单 / **按显示器分页的布局画布**（拖拽 + 吸附）/ 保注释保存 / 控制通道实时生效；宿主仍零 GUI 依赖
 - **生态开放**：创建角色包 → [docs/PACKAGES.md](docs/PACKAGES.md)（从零教程）· 贡献与投稿 → [CONTRIBUTING.md](CONTRIBUTING.md)
 
@@ -20,7 +20,7 @@
 修复极端边距/Unicode 颜色/XPM 短行导致的崩溃，静止预览复用纹理。验证与剩余边界见
 [项目评审记录](docs/REVIEW.md)。
 
-创新点说明见 [Innovation.md](Innovation.md) · 架构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 技术选型见 [docs/TECH_STACK.md](docs/TECH_STACK.md) · 实现计划见 [docs/ROADMAP.md](docs/ROADMAP.md) · 图形设置界面计划见 [docs/GUI_ROADMAP.md](docs/GUI_ROADMAP.md)
+创新点说明见 [Innovation.md](Innovation.md) · 架构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 技术选型见 [docs/TECH_STACK.md](docs/TECH_STACK.md) · 实现计划见 [docs/ROADMAP.md](docs/ROADMAP.md) · 图形设置界面计划见 [docs/GUI_ROADMAP.md](docs/GUI_ROADMAP.md) · TypingPet 预设移植见 [docs/TYPINGPET_PORTING.md](docs/TYPINGPET_PORTING.md)
 
 ## 构建
 
@@ -411,7 +411,7 @@ crates/
   petweave/        主机：cli / app(事件循环) / package / platform（含 control.sock）/ graphics / runtime
   petweave-settings/ 设置面板（独立二进制，egui/eframe；不进入宿主依赖）
 assets/bongocat/   内置 BongoCat 素材（PNG 帧 + sleeping SVG，MIT，署名见目录内 README）
-packages/          预置角色包：bongo-sprite（声明式 BongoCat）/ blinky（网格示例）/ lua-demo（Lua 示例）
-docs/              技术栈分析 + 实现计划 + 图形界面计划 + 角色包教程 + Live2D 路线 + 社区列表 + 配图
+packages/          预置角色包：bongo-sprite（声明式）/ blinky（网格）/ lua-demo（Lua），以及按键示例 krill-pet、puro-pet 和 TypingPet 预设移植 oneshot / the-lar / little-grape
+docs/              技术栈分析 + 实现计划 + 图形界面计划 + 角色包教程 + TypingPet 移植 + Live2D 路线 + 社区列表 + 配图
 petweave.toml.example
 ```

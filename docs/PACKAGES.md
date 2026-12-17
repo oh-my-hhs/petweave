@@ -383,15 +383,6 @@ end
 - `packages/bongo-sprite/` — 用声明式包复刻 BongoCat 爪击（大图缩放 + 左右爪反应），格式的"吃狗粮"验证
 - `packages/blinky/` — 最小 2×2 网格示例（Codex 风格网格 + idle 循环 + 按键反应）
 - `packages/lua-demo/` — Lua 脚本示例（按键说话 + 动画切换）
-- `packages/krill-pet/`、`packages/puro-pet/` — 原图单格 + 三个表情键的最小按键示例
-  （`OWN_KEYS` 脚本接管按键、`[[options]]` 声明 `pattern.0/1/2` 键码与
-  `hold_ms` / `pattern.interval_ms` / `pattern.cycle_ms` 长按轮播参数）
-- `packages/oneshot-pet/`、`packages/the-lar-pet/`、`packages/little-grape-pet/` — TypingPet 预设移植
-  （GIF→PNG 精灵表、任意键左右交替、逐键 pattern）；转换规则见
-  [TYPINGPET_PORTING.md](TYPINGPET_PORTING.md)
-
-> 以上五个按键包的素材授权为 `NOASSERTION`（来源不明确），仅作移植范例保留在仓库中，
-> **不随发行包分发**；自建包请确认素材许可并填写 `[meta].license`。
 
 ## 状态与下一步
 
@@ -402,8 +393,5 @@ end
 - ✅ SVG 渲染（resvg）：BongoCat 睡眠帧已用官方 SVG 素材栅格化，替代占位帧
 - ✅ 可配置键位与输入图案：清单 `[[options]]` 支持 `keycode`/`keycode-list`，设置面板可读取
   Linux `EV_KEY` 键码；Lua 通过 `config.*` 读取，并可用 `on_config_changed()` 应用热重载
-- ✅ 仓库内按键示例：`krill-pet`/`puro-pet` 演示 `OWN_KEYS` + 表情键选项；`oneshot-pet`/`the-lar-pet`/`little-grape-pet` 演示 TypingPet 预设移植
-- ✅ 长按与 pattern 档位（`hold_ms` / `pattern.interval_ms` / `pattern.cycle_ms`，`cycle_ms = 0`
-  关闭轮播）已在 `krill-pet`/`puro-pet` 落地；选项校验（未知 key、类型、范围、枚举）与旧配置
-  缺省回归覆盖加载与热重载两条路径 —— 见 ROADMAP M2.5-5 / M2.5-9
+- ✅ 选项校验（未知 key、类型、范围、枚举）与旧配置缺省回归覆盖加载与热重载两条路径 —— 见 ROADMAP M2.5-9
 - ⏳ 签名与社区商店：包格式预留 `signature` 位置，随社区工具落地
